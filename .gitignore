@@ -6,3 +6,9 @@ logs/
 __pycache__/
 *.py[cod]
 report.xml
+.pytest_cache/
+reports/
+*.db
+*.sqlite3
+.coverage
+htmlcov/
