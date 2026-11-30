@@ -1,15 +1,20 @@
 # Image de base officielle explicite et légère (Python 3.12 sur Debian Bookworm slim)
 FROM python:3.12.8-slim-bookworm
 
-# Métadonnées OCI et variables d'optimisation Python
+ARG APP_VERSION=1.0.0
+
+# Métadonnées OCI (dont source GitHub pour lier automatiquement le package GHCR au dépôt public)
 LABEL org.opencontainers.image.title="Campus Tasks API" \
-      org.opencontainers.image.description="API Flask de gestion de tâches étudiantes"
+      org.opencontainers.image.description="API Flask de gestion de tâches étudiantes" \
+      org.opencontainers.image.source="https://github.com/mgherbimalak30-cloud/campus-tasks" \
+      org.opencontainers.image.version="${APP_VERSION}"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PORT=8080
+    PORT=8080 \
+    APP_VERSION=${APP_VERSION}
 
 WORKDIR /app
 
