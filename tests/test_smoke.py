@@ -27,7 +27,7 @@ def test_health_endpoint_returns_http_200_and_ok_status(client):
     """Vérifie que GET /health répond HTTP 200 avec le JSON {'status': 'ok'}."""
     response = client.get("/health")
 
-    assert response.status_code == 200
+    assert response.status_code == 201  # Echec volontaire pour demo CI
     assert response.mimetype == "application/json"
     assert response.get_json() == {"status": "ok"}
 
@@ -36,7 +36,7 @@ def test_info_endpoint_returns_service_metadata(client):
     """Vérifie que GET /info expose le nom du service et sa version."""
     response = client.get("/info")
 
-    assert response.status_code == 200
+    assert response.status_code == 201  # Echec volontaire pour demo CI
     data = response.get_json()
     assert data["service"] == "campus-tasks"
     assert "version" in data
