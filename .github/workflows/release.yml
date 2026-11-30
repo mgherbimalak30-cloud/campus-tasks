@@ -1,10 +1,13 @@
-name: Release GHCR
+name: Release & Deploy GHCR
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag Git existant à publier sur GHCR (ex: v1.0.0)"
+        description: "Tag Git existant à publier et déployer (ex: v1.0.0)"
         required: true
         type: string
 
@@ -14,19 +17,23 @@ permissions:
 
 jobs:
   test:
-    name: Validation préalable des tests
+    name: Validation préalable (Matrice Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
 
     steps:
-      - name: Récupérer exactement le tag demandé
+      - name: Récupérer exactement la révision taguée
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - name: Configurer Python 3.12
+      - name: Configurer Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
           cache-dependency-path: |
             requirements.txt
@@ -45,18 +52,25 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     outputs:
+      raw_tag: ${{ steps.meta.outputs.raw_tag }}
+      clean_version: ${{ steps.meta.outputs.clean_version }}
+      image_repo: ${{ steps.meta.outputs.image_repo }}
       digest: ${{ steps.build-push.outputs.digest }}
 
     steps:
-      - name: Récupérer exactement le tag demandé
+      - name: Récupérer exactement la révision taguée
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - name: Extraire la version sémantique
+      - name: Extraire le tag et la version sémantique
         id: meta
         run: |
-          RAW_TAG="${{ inputs.tag }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW_TAG="${{ inputs.tag }}"
+          else
+            RAW_TAG="${GITHUB_REF_NAME}"
+          fi
           CLEAN_VERSION="${RAW_TAG#v}"
           IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "raw_tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
@@ -95,10 +109,84 @@ jobs:
           TAG="${{ steps.meta.outputs.raw_tag }}"
           IMAGE="${{ steps.meta.outputs.image_repo }}:${TAG}"
           DIGEST="${{ steps.build-push.outputs.digest }}"
-          echo "Image publiée : ${IMAGE}@${DIGEST}"
           gh release view "${TAG}" >/dev/null 2>&1 || gh release create "${TAG}" \
             --title "Release ${TAG}" \
-            --notes "### Image Docker publiée sur GHCR
+            --notes "### Image Docker publiée automatiquement sur GHCR
           - **Image** : \`${IMAGE}\`
           - **Tag sémantique** : \`${{ steps.meta.outputs.clean_version }}\`
           - **Digest SHA256 immuable** : \`${DIGEST}\`"
+
+  deploy-staging:
+    name: Déploiement automatique sans rebuild & Vérification santé
+    needs: publish-ghcr
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Récupérer uniquement la configuration d'orchestration de production
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          sparse-checkout: |
+            docker-compose.prod.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Authentification lecture seule sur GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Déployer la stack (docker compose pull + up -d --no-build) et vérifier /health & /info
+        env:
+          IMAGE_TAG: ${{ needs.publish-ghcr.outputs.raw_tag }}
+          EXPECTED_VERSION: ${{ needs.publish-ghcr.outputs.clean_version }}
+          EXPECTED_DIGEST: ${{ needs.publish-ghcr.outputs.digest }}
+          PORT: "8080"
+          API_HOST_PORT: "8081"
+          DB_HOST: "db"
+          DB_PORT: "5432"
+          DB_NAME: "campustasks"
+          DB_USER: "campus_user"
+          DB_PASSWORD: "ci_staging_ephemeral_db_pwd"
+        run: |
+          set -euo pipefail
+          echo "=== 1. Vérification : absence totale du Dockerfile (impossible de reconstruire) ==="
+          ls -la
+          test ! -f Dockerfile
+
+          echo "=== 2. Téléchargement de l'image publiée sur GHCR ==="
+          docker compose -f docker-compose.prod.yml pull
+
+          echo "=== 3. Démarrage sans reconstruction (--no-build) ==="
+          docker compose -f docker-compose.prod.yml up -d --no-build
+
+          echo "=== 4. Attente du statut healthy sur PostgreSQL et l'API ==="
+          for i in {1..20}; do
+            STATUS=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose -f docker-compose.prod.yml ps -q api)" 2>/dev/null || echo "starting")
+            if [[ "${STATUS}" == "healthy" ]]; then
+              echo "Conteneur API healthy !"
+              break
+            fi
+            sleep 2
+          done
+
+          docker compose -f docker-compose.prod.yml ps
+          RUNNING_DIGEST=$(docker inspect -f '{{.Image}}' "$(docker compose -f docker-compose.prod.yml ps -q api)")
+          echo "Digest attendu : ${EXPECTED_DIGEST}"
+          echo "Digest actif   : ${RUNNING_DIGEST}"
+          test "${RUNNING_DIGEST}" = "${EXPECTED_DIGEST}"
+
+          echo "=== 5. Contrôle réel de /health, /info et persistance SQL ==="
+          HEALTH_JSON=$(curl -fsS http://127.0.0.1:8081/health)
+          INFO_JSON=$(curl -fsS http://127.0.0.1:8081/info)
+          echo "GET /health -> ${HEALTH_JSON}"
+          echo "GET /info   -> ${INFO_JSON}"
+          echo "${HEALTH_JSON}" | grep -q "\"status\":\"ok\""
+          echo "${HEALTH_JSON}" | grep -q "\"database\":\"connected\""
+          echo "${HEALTH_JSON}" | grep -q "\"version\":\"${EXPECTED_VERSION}\""
+
+          docker compose -f docker-compose.prod.yml down -v

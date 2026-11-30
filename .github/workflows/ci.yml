@@ -13,17 +13,21 @@ permissions:
 
 jobs:
   test:
-    name: Tests fonctionnels et rapport JUnit
+    name: Tests Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
 
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
 
-      - name: Configurer Python 3.12
+      - name: Configurer Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
           cache-dependency-path: |
             requirements.txt
@@ -37,11 +41,11 @@ jobs:
       - name: Exécuter le script de vérification (check.sh)
         run: ./scripts/check.sh
 
-      - name: Publier le rapport de tests JUnit XML
+      - name: Publier le rapport de tests JUnit XML (Python ${{ matrix.python-version }})
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: junit-test-report
+          name: junit-test-report-py${{ matrix.python-version }}
           path: reports/junit.xml
           if-no-files-found: error
 
