@@ -5,7 +5,7 @@ from psycopg.rows import dict_row
 
 app = Flask(__name__)
 
-APP_VERSION = os.getenv("APP_VERSION", "1.0.0")
+APP_VERSION = os.getenv("APP_VERSION", "1.0.1")
 
 
 def is_db_configured() -> bool:
