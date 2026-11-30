@@ -1,0 +1,38 @@
+# Orchestration de déploiement (SANS directive "build:")
+# Utilise exclusivement l'image pré-construite et publiée sur GitHub Container Registry (GHCR).
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in .env}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - campus_tasks_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  api:
+    image: ghcr.io/mgherbimalak30-cloud/campus-tasks:${IMAGE_TAG:-v1.0.0}
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "${API_HOST_PORT:-8081}:${PORT:-8080}"
+    environment:
+      PORT: ${PORT:-8080}
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  campus_tasks_pgdata:

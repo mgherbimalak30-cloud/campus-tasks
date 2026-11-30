@@ -1,0 +1,104 @@
+name: Release GHCR
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag Git existant à publier sur GHCR (ex: v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test:
+    name: Validation préalable des tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer exactement le tag demandé
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Configurer Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Installer les dépendances
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Exécuter check.sh
+        run: ./scripts/check.sh
+
+  publish-ghcr:
+    name: Construction et publication GHCR
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build-push.outputs.digest }}
+
+    steps:
+      - name: Récupérer exactement le tag demandé
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Extraire la version sémantique
+        id: meta
+        run: |
+          RAW_TAG="${{ inputs.tag }}"
+          CLEAN_VERSION="${RAW_TAG#v}"
+          IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "raw_tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "clean_version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+      - name: Configurer Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Authentification sur GitHub Container Registry (GITHUB_TOKEN)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier l'image immuable sur GHCR
+        id: build-push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          provenance: false
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.clean_version }}
+          tags: |
+            ${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.raw_tag }}
+            ${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.clean_version }}
+            ${{ steps.meta.outputs.image_repo }}:sha-${{ github.sha }}
+
+      - name: Publier la GitHub Release associée au tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.raw_tag }}"
+          IMAGE="${{ steps.meta.outputs.image_repo }}:${TAG}"
+          DIGEST="${{ steps.build-push.outputs.digest }}"
+          echo "Image publiée : ${IMAGE}@${DIGEST}"
+          gh release view "${TAG}" >/dev/null 2>&1 || gh release create "${TAG}" \
+            --title "Release ${TAG}" \
+            --notes "### Image Docker publiée sur GHCR
+          - **Image** : \`${IMAGE}\`
+          - **Tag sémantique** : \`${{ steps.meta.outputs.clean_version }}\`
+          - **Digest SHA256 immuable** : \`${DIGEST}\`"
