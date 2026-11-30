@@ -1,5 +1,34 @@
-__pycache__/
+# Dépôt Git et workflows CI/CD
 .git/
-.env
-*.log
+.gitignore
+.github/
+
+# Environnements virtuels et caches Python / Pytest
 .venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Tests, scripts locaux, rapports et documentation (inutiles dans l'image de prod)
+tests/
+scripts/
+docs/
+reports/
+report.xml
+*.md
+
+# Fichiers d'environnement, secrets, logs et bases locales
+.env
+.env.*
+*.log
+logs/
+*.db
+*.sqlite3
+
+# Fichiers Docker (évite d'invalider le cache lors d'éditions de Compose)
+Dockerfile
+compose.yaml
+docker-compose*.yml

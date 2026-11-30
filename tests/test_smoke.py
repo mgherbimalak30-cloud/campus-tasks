@@ -15,8 +15,9 @@ from app.app import app
 
 
 @pytest.fixture()
-def client():
-    """Fournit un client de test Flask configuré en mode TESTING."""
+def client(monkeypatch):
+    """Fournit un client de test Flask isolé (sans DB externe requise pour les tests unitaires)."""
+    monkeypatch.delenv("DB_HOST", raising=False)
     app.config.update(TESTING=True)
     with app.test_client() as test_client:
         yield test_client
@@ -29,6 +30,25 @@ def test_health_endpoint_returns_http_200_and_ok_status(client):
     assert response.status_code == 200
     assert response.mimetype == "application/json"
     assert response.get_json() == {"status": "ok"}
+
+
+def test_info_endpoint_returns_service_metadata(client):
+    """Vérifie que GET /info expose le nom du service et sa version."""
+    response = client.get("/info")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["service"] == "campus-tasks"
+    assert "version" in data
+    assert data["database_configured"] is False
+
+
+def test_create_task_validates_missing_title(client):
+    """Vérifie que POST /tasks rejette une requête sans titre avec HTTP 400."""
+    response = client.post("/tasks", json={"title": "   "})
+
+    assert response.status_code == 400
+    assert "title" in response.get_json()["error"]
 
 
 def test_health_endpoint_rejects_post_method(client):
