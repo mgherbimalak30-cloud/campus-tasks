@@ -2,46 +2,66 @@ name: CI
 
 on:
   pull_request:
+    branches:
+      - main
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    name: Tests fonctionnels et rapport JUnit
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Configurer Python 3.12
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-          cache: pip
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Installer les dépendances
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Executer les tests
-        run: pytest -q --junitxml=report.xml
+      - name: Exécuter le script de vérification (check.sh)
+        run: ./scripts/check.sh
 
-      - name: Conserver le rapport de tests
+      - name: Publier le rapport de tests JUnit XML
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rapport-tests
-          path: report.xml
+          name: junit-test-report
+          path: reports/junit.xml
+          if-no-files-found: error
 
   docker-build:
+    name: Construction de l'image Docker
     needs: test
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
 
-      - uses: docker/setup-buildx-action@v3
+      - name: Configurer Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Construire l'image Docker
+      - name: Construire l'image Docker (sans publication)
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: ./Dockerfile
           push: false
+          load: true
           tags: campus-tasks:ci
