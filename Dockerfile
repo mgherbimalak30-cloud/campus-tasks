@@ -1,7 +1,7 @@
 # Image de base officielle explicite et légère (Python 3.12 sur Debian Bookworm slim)
 FROM python:3.12.8-slim-bookworm
 
-ARG APP_VERSION=1.0.0
+ARG APP_VERSION=1.0.1
 
 # Métadonnées OCI (dont source GitHub pour lier automatiquement le package GHCR au dépôt public)
 LABEL org.opencontainers.image.title="Campus Tasks API" \
